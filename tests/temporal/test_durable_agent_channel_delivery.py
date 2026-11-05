@@ -46,6 +46,7 @@ from tracecat.agent.delivery import (
     ChannelNoticeResult,
     DeliverChannelNoticeInput,
     TurnFinished,
+    TurnStarted,
 )
 from tracecat.agent.executor.activity import AgentExecutorInput, AgentExecutorResult
 from tracecat.agent.schemas import AgentOutput, RunAgentArgs
@@ -255,9 +256,16 @@ async def test_turn_finished_is_delivered_before_the_session_is_released(
         queue,
     )
 
-    assert recorder.order == ["deliver:turn_finished", "finalize_turn"]
+    assert recorder.order == [
+        "deliver:turn_started",
+        "deliver:turn_finished",
+        "finalize_turn",
+    ]
     # The workflow id token doubles as the run id.
-    assert recorder.notices == [TurnFinished(session_id=session_id, run_id=session_id)]
+    assert recorder.notices == [
+        TurnStarted(session_id=session_id, run_id=session_id),
+        TurnFinished(session_id=session_id, run_id=session_id),
+    ]
     assert DurableAgentWorkflowPatch.CHANNEL_DELIVERY in await recorded_patch_ids(
         temporal_client, history
     )
@@ -285,7 +293,12 @@ async def test_failed_delivery_still_releases_the_session(
         queue,
     )
 
-    assert recorder.order == ["deliver:turn_finished", "finalize_turn"]
+    # A failed status still runs the turn.
+    assert recorder.order == [
+        "deliver:turn_started",
+        "deliver:turn_finished",
+        "finalize_turn",
+    ]
 
 
 @pytest.mark.anyio
@@ -385,12 +398,13 @@ async def test_approval_notices_carry_the_card_ref(
 
     batch_id = approval_batch_id(session_id, [TOOL_CALL_ID])
     assert recorder.order == [
+        "deliver:turn_started",
         "deliver:approval_pending",
         "deliver:approval_decided",
         "deliver:turn_finished",
         "finalize_turn",
     ]
-    assert recorder.notices[:2] == [
+    assert recorder.notices[1:3] == [
         ApprovalPending(session_id=session_id, run_id=session_id, batch_id=batch_id),
         ApprovalDecided(
             session_id=session_id, batch_id=batch_id, previous_ref="card-1"

@@ -3837,3 +3837,60 @@ async def test_partial_push_owns_each_pushed_workflow_folder(
 
     # So the push deletes script files of actions the workflow no longer has.
     assert roots == ("workflows/Triage",)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("current_args", "incoming_args"),
+    [
+        pytest.param({"script": "x = 1"}, {}, id="script-file-deleted-in-git"),
+        pytest.param({}, {"script": "x = 1"}, id="script-file-added-in-git"),
+    ],
+)
+async def test_pull_preview_shows_a_changed_script_file_as_modified(
+    workspace_sync_service: WorkspaceSyncService,
+    current_args: dict[str, object],
+    incoming_args: dict[str, object],
+) -> None:
+    def workflow(args: dict[str, object]) -> WorkflowResourceSpec:
+        return WorkflowResourceSpec(
+            id="wf_a",
+            alias="a",
+            definition=DSLInput(
+                title="Triage",
+                description="Pull preview test workflow",
+                entrypoint=DSLEntrypoint(ref="score", expects={}),
+                actions=[
+                    ActionStatement(
+                        ref="score", action="core.script.run_python", args=args
+                    )
+                ],
+            ),
+        )
+
+    paths = {
+        SyncResourceType.WORKFLOW: {
+            "wf_a": WORKFLOW_RESOURCE_ADAPTER.path_for_key("Triage")
+        }
+    }
+    current = WorkspaceSpec(workflows={"wf_a": workflow(current_args)})
+    incoming = WorkspaceSpec(workflows={"wf_a": workflow(incoming_args)})
+    workspace_sync_service.project_workspace = AsyncMock(
+        return_value=WorkspaceProjection(
+            manifest=WorkspaceManifest(), spec=current, files={}, paths=paths
+        )
+    )
+    snapshot = WorkspaceRemoteSnapshot(
+        commit_sha="a" * 40, files={}, spec=incoming, paths=paths
+    )
+
+    diffs = await workspace_sync_service._resource_diffs_for_pull(
+        snapshot, sync_schedules=False
+    )
+
+    # definition.yml is unchanged, so only the script file shows the change.
+    # The workflow already exists, so it is modified, not added.
+    assert [(d.source_path, d.change_type) for d in diffs] == [
+        ("workflows/Triage/scripts/score.py", "modified")
+    ]
+    assert "x = 1" in diffs[0].diff

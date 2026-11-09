@@ -824,7 +824,7 @@ class WorkspaceSyncService(SyncMappingService):
             files=projection.files,
             base=base,
             # Own each workflow folder, so a removed action's script file is
-            # deleted. Dependency resources keep the cleanup they had before.
+            # deleted. Non-workflow dependencies keep the cleanup they had before.
             delete_roots=[
                 *_moved_resource_roots(projection, base.tree if base else None),
                 *_resource_folders(projection, [WORKFLOW_RESOURCE_ADAPTER]),
@@ -2085,27 +2085,34 @@ class WorkspaceSyncService(SyncMappingService):
         # The preview is a canonical file diff. Adapters own path mapping,
         # serialization, and labels; the service owns comparing the full
         # current projection against the incoming repository snapshot.
-        for path, target_content in sorted(target_files.items()):
+        # Local files of incoming resources are compared too: a script file
+        # deleted in Git leaves ``definition.yml`` unchanged, yet the pull
+        # removes that script. A file only counts as added when its whole
+        # resource is new; any other changed file modifies its resource, since
+        # pulls never delete resources.
+        for path in sorted(target_files.keys() | current_files.keys()):
             owner = index.owner(path)
             if owner is None:
                 continue
 
+            target_content = target_files.get(path)
             current_content = current_files.get(path)
             if current_content == target_content:
                 continue
 
             adapter, source_id = owner.adapter, owner.source_id
+            is_new = adapter.path_in(target_paths, source_id) not in current_files
             diff, truncated = _unified_resource_diff(
                 path=path,
                 before=current_content,
-                after=target_content,
+                after=target_content or "",
             )
             diffs.append(
                 PullResourceDiff(
                     resource_type=adapter.resource_type.value,
                     source_id=source_id,
                     source_path=path,
-                    change_type="added" if current_content is None else "modified",
+                    change_type="added" if is_new else "modified",
                     title=_resource_title(
                         target_spec,
                         adapter=adapter,

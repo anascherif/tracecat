@@ -346,7 +346,8 @@ def _is_python_action(action: ActionStatement) -> bool:
 def _python_script(action: ActionStatement) -> str | None:
     """Return the script a ``core.script.run_python`` action holds, or ``None``.
 
-    This is the one rule for which scripts live in their own files.
+    Pushes split out exactly these string scripts. Pulls attach a file to any
+    ``core.script.run_python`` action without an inline ``script``.
     """
     if not _is_python_action(action):
         return None

@@ -317,6 +317,9 @@ class PullResourceDiff:
 
     Pull is currently upsert-only: local resources absent from the incoming Git
     snapshot are left untouched, so dry-run diffs do not report deletions.
+    Pull diffs report ``added`` only for files of a new resource. A file added
+    to or removed from an existing resource, such as a workflow script file,
+    is reported as ``modified``.
     """
 
     title: str | None

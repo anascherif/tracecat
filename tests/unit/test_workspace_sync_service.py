@@ -3795,3 +3795,45 @@ async def test_publish_owns_the_workflow_folder(sample_dsl: DSLInput) -> None:
     # So the push deletes script files of actions the workflow no longer has.
     delete_roots = transport.write_files.await_args.kwargs["delete_missing_paths_under"]
     assert "workflows/Sync-me" in delete_roots
+
+
+@pytest.mark.anyio
+async def test_partial_push_owns_each_pushed_workflow_folder(
+    sample_dsl: DSLInput,
+) -> None:
+    role = Role(
+        type="service",
+        service_id="tracecat-api",
+        workspace_id=uuid.uuid4(),
+        organization_id=uuid.uuid4(),
+        scopes=frozenset({"workflow:read", "workflow:sync"}),
+    )
+    service = WorkspaceSyncService(session=AsyncMock(), role=role)
+    spec = WorkspaceSpec(
+        workflows={
+            "wf_a": WorkflowResourceSpec(id="wf_a", alias="a", definition=sample_dsl)
+        }
+    )
+    paths = {
+        SyncResourceType.WORKFLOW: {
+            "wf_a": WORKFLOW_RESOURCE_ADAPTER.path_for_key("Triage")
+        }
+    }
+    projection = WorkspaceProjection(
+        manifest=WorkspaceManifest(),
+        spec=spec,
+        files=service._files_from_spec(
+            manifest=WorkspaceManifest(), spec=spec, paths=paths
+        ),
+        paths=paths,
+    )
+
+    roots = await service._export_delete_roots(
+        projection,
+        full_workspace_export=False,
+        resource_ids={SyncResourceType.WORKFLOW: {uuid.uuid4()}},
+        base=None,
+    )
+
+    # So the push deletes script files of actions the workflow no longer has.
+    assert roots == ("workflows/Triage",)

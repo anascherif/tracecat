@@ -1585,16 +1585,28 @@ def _references(result: PullResult) -> list[RolloutReference]:
 
 
 def _incoming_changes(result: PullResult) -> list[RolloutChange]:
-    return [
-        RolloutChange(
+    """List each added or modified resource once.
+
+    The pull diff has one entry per file, and a workflow with Python scripts
+    or a skill has several files. A resource counts as added only when every
+    one of its files is new.
+    """
+    changes: dict[tuple[SyncResourceType, str], RolloutChange] = {}
+    for diff in result.resource_diffs or []:
+        if diff.change_type == "deleted":
+            continue
+        key = (SyncResourceType(diff.resource_type), diff.source_id)
+        if (seen := changes.get(key)) is not None:
+            if seen.change != diff.change_type:
+                changes[key] = seen.model_copy(update={"change": "modified"})
+            continue
+        changes[key] = RolloutChange(
             change=diff.change_type,
-            resource_type=SyncResourceType(diff.resource_type),
+            resource_type=key[0],
             source_id=diff.source_id,
             name=diff.title or diff.source_id,
         )
-        for diff in result.resource_diffs or []
-        if diff.change_type != "deleted"
-    ]
+    return list(changes.values())
 
 
 def _deleted_changes(

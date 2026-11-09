@@ -823,6 +823,8 @@ class WorkspaceSyncService(SyncMappingService):
             params=params,
             files=projection.files,
             base=base,
+            # Own each workflow folder, so a removed action's script file is
+            # deleted. Dependency resources keep the cleanup they had before.
             delete_roots=[
                 *_moved_resource_roots(projection, base.tree if base else None),
                 *_resource_folders(projection, [WORKFLOW_RESOURCE_ADAPTER]),

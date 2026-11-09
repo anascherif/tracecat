@@ -154,14 +154,21 @@ def test_files_that_are_not_action_scripts_are_ignored() -> None:
     assert _parse(files) == _spec()
 
 
-def test_missing_script_file_leaves_the_action_without_a_script() -> None:
-    # Pull import validates registry action args, which rejects this action.
+def test_missing_script_file_fails_the_pull() -> None:
+    # Import does not check action args, so without this diagnostic the pull
+    # would import an action that cannot run.
     files = _serialize(_spec())
     del files[SCORE_PATH]
 
-    actions = _parse(files).workflows["wf_4f2a"].definition.actions
+    parsed = parse_workspace_spec_files(files, manifest=WorkspaceManifest())
 
-    assert "script" not in actions[1].args
+    assert [(d.workflow_path, d.error_type) for d in parsed.diagnostics] == [
+        (SCORE_PATH, "validation")
+    ]
+    assert parsed.diagnostics[0].details == {
+        "action_ref": "score",
+        "expected_path": SCORE_PATH,
+    }
 
 
 def test_package_selection_includes_script_files() -> None:

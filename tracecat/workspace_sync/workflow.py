@@ -27,6 +27,7 @@ from tracecat.cases.enums import CaseEventType
 from tracecat.db.models import Form, Workflow
 from tracecat.dsl.common import DSLInput
 from tracecat.dsl.enums import PlatformAction
+from tracecat.dsl.schemas import ActionStatement
 from tracecat.forms.service import is_configured, stored_form_config
 from tracecat.identifiers.workflow import WorkflowUUID
 from tracecat.sync import PullDiagnostic, serializable_validation_errors
@@ -338,12 +339,22 @@ def workflow_script_relpath(ref: str) -> str:
     return f"{WORKFLOW_SCRIPTS_DIR}/{ref}.py"
 
 
-def _inline_script(action: str, args: Mapping[str, Any]) -> str | None:
-    """Return the script a ``core.script.run_python`` action holds, or ``None``."""
-    if action != PlatformAction.RUN_PYTHON:
+def _python_script(action: ActionStatement) -> str | None:
+    """Return the script a ``core.script.run_python`` action holds, or ``None``.
+
+    This is the one rule for which scripts live in their own files.
+    """
+    if action.action != PlatformAction.RUN_PYTHON:
         return None
-    script = args.get("script")
+    script = action.args.get("script")
     return script if isinstance(script, str) else None
+
+
+def _with_actions(
+    spec: WorkflowResourceSpec, actions: list[ActionStatement]
+) -> WorkflowResourceSpec:
+    definition = spec.definition.model_copy(update={"actions": actions})
+    return spec.model_copy(update={"definition": definition})
 
 
 def workflow_script_files(spec: WorkflowResourceSpec) -> dict[str, str]:
@@ -355,8 +366,21 @@ def workflow_script_files(spec: WorkflowResourceSpec) -> dict[str, str]:
     return {
         workflow_script_relpath(action.ref): script
         for action in spec.definition.actions
-        if (script := _inline_script(action.action, action.args)) is not None
+        if (script := _python_script(action)) is not None
     }
+
+
+def workflow_spec_without_scripts(spec: WorkflowResourceSpec) -> WorkflowResourceSpec:
+    """Drop every script :func:`workflow_script_files` writes to its own file."""
+    actions = [
+        action.model_copy(
+            update={"args": {k: v for k, v in action.args.items() if k != "script"}}
+        )
+        if _python_script(action) is not None
+        else action
+        for action in spec.definition.actions
+    ]
+    return _with_actions(spec, actions)
 
 
 def workflow_spec_with_script_files(
@@ -370,35 +394,42 @@ def workflow_spec_with_script_files(
     keeps it.
     """
     actions = []
-    changed = False
     for action in spec.definition.actions:
         script = scripts.get(workflow_script_relpath(action.ref))
         if (
-            action.action != PlatformAction.RUN_PYTHON
-            or script is None
-            or "script" in action.args
+            action.action == PlatformAction.RUN_PYTHON
+            and script is not None
+            and "script" not in action.args
         ):
-            actions.append(action)
-            continue
-        args = {**action.args, "script": script}
-        actions.append(action.model_copy(update={"args": args}))
-        changed = True
-    if not changed:
-        return spec
-    definition = spec.definition.model_copy(update={"actions": actions})
-    return spec.model_copy(update={"definition": definition})
+            action = action.model_copy(
+                update={"args": {**action.args, "script": script}}
+            )
+        actions.append(action)
+    return _with_actions(spec, actions)
+
+
+def refs_missing_scripts(spec: WorkflowResourceSpec) -> list[str]:
+    """Return the refs of ``core.script.run_python`` actions with no script.
+
+    After a pull attaches script files, such an action's file is missing,
+    e.g. because its ``ref`` was renamed in ``definition.yml`` but not its file.
+    """
+    return [
+        action.ref
+        for action in spec.definition.actions
+        if action.action == PlatformAction.RUN_PYTHON and "script" not in action.args
+    ]
 
 
 def serialize_workflow_spec(spec: WorkflowResourceSpec) -> str:
-    """Serialize a workflow spec to YAML, omitting null fields.
+    """Serialize a workflow spec to ``definition.yml`` YAML, omitting null fields.
 
     Python scripts are left out: :func:`workflow_script_files` writes each one
     to its own file next to ``definition.yml``.
     """
-    data = spec.model_dump(mode="json", exclude_none=True)
-    for action in data["definition"]["actions"]:
-        if _inline_script(action["action"], action["args"]) is not None:
-            del action["args"]["script"]
+    data = workflow_spec_without_scripts(spec).model_dump(
+        mode="json", exclude_none=True
+    )
     return yaml.safe_dump(data, sort_keys=False, allow_unicode=True)
 
 

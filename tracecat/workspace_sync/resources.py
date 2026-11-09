@@ -96,10 +96,6 @@ def parse_workspace_spec_files(
                 )
             continue
 
-        if relpath := WORKFLOW_RESOURCE_ADAPTER.companion_relpath(path, roots):
-            companion_files.append((WORKFLOW_RESOURCE_ADAPTER, path, relpath, content))
-            continue
-
         for adapter in NON_WORKFLOW_RESOURCE_ADAPTERS:
             if path_key := adapter.path_key_from_path(path, roots):
                 spec = _parse_yaml_resource(
@@ -119,10 +115,13 @@ def parse_workspace_spec_files(
                         diagnostics=diagnostics,
                     )
                 break
-
-            if relpath := adapter.companion_relpath(path, roots):
-                companion_files.append((adapter, path, relpath, content))
-                break
+        else:
+            # Not a primary file: maybe a companion, such as a skill file or a
+            # workflow's Python script.
+            for adapter in WORKSPACE_RESOURCE_ADAPTERS:
+                if relpath := adapter.companion_relpath(path, roots):
+                    companion_files.append((adapter, path, relpath, content))
+                    break
 
     index = ResourcePathIndex(paths)
     extra_files: dict[SyncResourceType, dict[tuple[str, str], str]] = defaultdict(dict)

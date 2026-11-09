@@ -1204,7 +1204,7 @@ def test_incoming_changes_list_each_resource_once() -> None:
             _file_diff("wf_new", "workflows/New/definition.yml", "added"),
             _file_diff("wf_new", "workflows/New/scripts/enrich.py", "added"),
             _file_diff("wf_old", "workflows/Old/definition.yml", "modified"),
-            _file_diff("wf_old", "workflows/Old/scripts/score.py", "added"),
+            _file_diff("wf_old", "workflows/Old/scripts/score.py", "modified"),
         ],
     )
 

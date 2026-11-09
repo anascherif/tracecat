@@ -2082,9 +2082,6 @@ class WorkspaceSyncService(SyncMappingService):
         )
         index = ResourcePathIndex(target_paths)
         diffs: list[PullResourceDiff] = []
-        # The preview is a canonical file diff. Adapters own path mapping,
-        # serialization, and labels; the service owns comparing the full
-        # current projection against the incoming repository snapshot.
         # Local files of incoming resources are compared too: a script file
         # deleted in Git leaves ``definition.yml`` unchanged, yet the pull
         # removes that script. A file only counts as added when its whole
@@ -2092,6 +2089,8 @@ class WorkspaceSyncService(SyncMappingService):
         # pulls never delete resources.
         for path in sorted(target_files.keys() | current_files.keys()):
             owner = index.owner(path)
+            # Skips the manifest and local resources absent from Git: their
+            # paths are planned around the incoming ones, so none is indexed.
             if owner is None:
                 continue
 
@@ -2105,7 +2104,7 @@ class WorkspaceSyncService(SyncMappingService):
             diff, truncated = _unified_resource_diff(
                 path=path,
                 before=current_content,
-                after=target_content or "",
+                after=target_content,
             )
             diffs.append(
                 PullResourceDiff(
@@ -3368,7 +3367,7 @@ def _unified_resource_diff(
     *,
     path: str,
     before: str | None,
-    after: str,
+    after: str | None,
 ) -> tuple[str, bool]:
     """Build a unified diff of ``before`` versus ``after`` for ``path``.
 
@@ -3378,7 +3377,7 @@ def _unified_resource_diff(
     lines = list(
         unified_diff(
             (before or "").splitlines(),
-            after.splitlines(),
+            (after or "").splitlines(),
             fromfile=f"current/{path}",
             tofile=f"incoming/{path}",
             lineterm="",

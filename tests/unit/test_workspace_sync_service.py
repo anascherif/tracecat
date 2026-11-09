@@ -3852,12 +3852,14 @@ async def test_pull_preview_shows_a_changed_script_file_as_modified(
     current_args: dict[str, object],
     incoming_args: dict[str, object],
 ) -> None:
-    def workflow(args: dict[str, object]) -> WorkflowResourceSpec:
+    def workflow(
+        args: dict[str, object], source_id: str = "wf_a", title: str = "Triage"
+    ) -> WorkflowResourceSpec:
         return WorkflowResourceSpec(
-            id="wf_a",
-            alias="a",
+            id=source_id,
+            alias=source_id,
             definition=DSLInput(
-                title="Triage",
+                title=title,
                 description="Pull preview test workflow",
                 entrypoint=DSLEntrypoint(ref="score", expects={}),
                 actions=[
@@ -3873,7 +3875,13 @@ async def test_pull_preview_shows_a_changed_script_file_as_modified(
             "wf_a": WORKFLOW_RESOURCE_ADAPTER.path_for_key("Triage")
         }
     }
-    current = WorkspaceSpec(workflows={"wf_a": workflow(current_args)})
+    # A local-only workflow is not in Git, so the preview must not list it.
+    current = WorkspaceSpec(
+        workflows={
+            "wf_a": workflow(current_args),
+            "wf_local": workflow({"script": "y = 2"}, "wf_local", "Local"),
+        }
+    )
     incoming = WorkspaceSpec(workflows={"wf_a": workflow(incoming_args)})
     workspace_sync_service.project_workspace = AsyncMock(
         return_value=WorkspaceProjection(

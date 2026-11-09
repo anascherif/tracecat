@@ -3732,7 +3732,7 @@ async def test_publish_reports_a_branch_deleted_mid_push(sample_dsl: DSLInput) -
 
 
 @pytest.mark.anyio
-async def test_publish_reads_only_primary_files_of_pushed_types(
+async def test_publish_reads_primary_files_and_owns_workflow_folders(
     sample_dsl: DSLInput,
 ) -> None:
     service, transport, workflow = _publish_service(sample_dsl)
@@ -3764,71 +3764,34 @@ async def test_publish_reads_only_primary_files_of_pushed_types(
     # Types the push does not write, and companion files, are not read.
     assert not resource_filter("tables/iocs/table.yml")
     assert not resource_filter("workflows/Other/notes.md")
-
-
-@pytest.mark.anyio
-async def test_publish_owns_the_workflow_folder(sample_dsl: DSLInput) -> None:
-    service, transport, workflow = _publish_service(sample_dsl)
-    transport.write_files.return_value = CommitInfo(
-        status=PushStatus.COMMITTED,
-        sha="a" * 40,
-        ref="main",
-        base_ref="main",
-        pr_url=None,
-        pr_number=None,
-        pr_reused=False,
-        message="Committed workspace sync changes.",
-    )
-
-    with patch(
-        "tracecat.workspace_sync.service.vcs_transport_for_provider",
-        return_value=transport,
-    ):
-        await service.export_workflow(
-            workflow=workflow,
-            dsl=sample_dsl,
-            params=WorkspaceSyncExportRequest(
-                message="Publish", branch="main", create_pr=False
-            ),
-        )
-
-    # So the push deletes script files of actions the workflow no longer has.
+    # The push owns the workflow folder, so it deletes the script files of
+    # actions the workflow no longer has.
     delete_roots = transport.write_files.await_args.kwargs["delete_missing_paths_under"]
     assert "workflows/Sync-me" in delete_roots
 
 
+_TRIAGE_PATHS = {
+    SyncResourceType.WORKFLOW: {
+        "wf_a": WORKFLOW_RESOURCE_ADAPTER.path_for_key("Triage")
+    }
+}
+
+
 @pytest.mark.anyio
 async def test_partial_push_owns_each_pushed_workflow_folder(
+    workspace_sync_service: WorkspaceSyncService,
     sample_dsl: DSLInput,
 ) -> None:
-    role = Role(
-        type="service",
-        service_id="tracecat-api",
-        workspace_id=uuid.uuid4(),
-        organization_id=uuid.uuid4(),
-        scopes=frozenset({"workflow:read", "workflow:sync"}),
-    )
-    service = WorkspaceSyncService(session=AsyncMock(), role=role)
     spec = WorkspaceSpec(
         workflows={
             "wf_a": WorkflowResourceSpec(id="wf_a", alias="a", definition=sample_dsl)
         }
     )
-    paths = {
-        SyncResourceType.WORKFLOW: {
-            "wf_a": WORKFLOW_RESOURCE_ADAPTER.path_for_key("Triage")
-        }
-    }
     projection = WorkspaceProjection(
-        manifest=WorkspaceManifest(),
-        spec=spec,
-        files=service._files_from_spec(
-            manifest=WorkspaceManifest(), spec=spec, paths=paths
-        ),
-        paths=paths,
+        manifest=WorkspaceManifest(), spec=spec, files={}, paths=_TRIAGE_PATHS
     )
 
-    roots = await service._export_delete_roots(
+    roots = await workspace_sync_service._export_delete_roots(
         projection,
         full_workspace_export=False,
         resource_ids={SyncResourceType.WORKFLOW: {uuid.uuid4()}},
@@ -3870,11 +3833,6 @@ async def test_pull_preview_shows_a_changed_script_file_as_modified(
             ),
         )
 
-    paths = {
-        SyncResourceType.WORKFLOW: {
-            "wf_a": WORKFLOW_RESOURCE_ADAPTER.path_for_key("Triage")
-        }
-    }
     # A local-only workflow is not in Git, so the preview must not list it.
     current = WorkspaceSpec(
         workflows={
@@ -3885,11 +3843,11 @@ async def test_pull_preview_shows_a_changed_script_file_as_modified(
     incoming = WorkspaceSpec(workflows={"wf_a": workflow(incoming_args)})
     workspace_sync_service.project_workspace = AsyncMock(
         return_value=WorkspaceProjection(
-            manifest=WorkspaceManifest(), spec=current, files={}, paths=paths
+            manifest=WorkspaceManifest(), spec=current, files={}, paths=_TRIAGE_PATHS
         )
     )
     snapshot = WorkspaceRemoteSnapshot(
-        commit_sha="a" * 40, files={}, spec=incoming, paths=paths
+        commit_sha="a" * 40, files={}, spec=incoming, paths=_TRIAGE_PATHS
     )
 
     diffs = await workspace_sync_service._resource_diffs_for_pull(

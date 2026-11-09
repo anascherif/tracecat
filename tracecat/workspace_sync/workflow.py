@@ -330,26 +330,21 @@ WORKFLOW_SCRIPTS_DIR = "scripts"
 """Folder inside a workflow folder that holds its Python scripts."""
 
 
-def workflow_script_relpath(ref: str) -> str:
-    """Return where an action's Python script lives inside its workflow folder.
+def _script_relpath(action: ActionStatement) -> str:
+    """Return where an action's script lives inside its workflow folder.
 
-    Action refs are unique within a workflow and match ``[a-z0-9_]+``, so they
-    are safe, readable file names: ``enrich_ip`` -> ``scripts/enrich_ip.py``.
+    Refs are unique within a workflow and match ``[a-z0-9_]+``, so they are
+    safe, readable file names: ``enrich_ip`` -> ``scripts/enrich_ip.py``.
     """
-    return f"{WORKFLOW_SCRIPTS_DIR}/{ref}.py"
-
-
-def _is_python_action(action: ActionStatement) -> bool:
-    return action.action == PlatformAction.RUN_PYTHON
+    return f"{WORKFLOW_SCRIPTS_DIR}/{action.ref}.py"
 
 
 def _python_script(action: ActionStatement) -> str | None:
-    """Return the script a ``core.script.run_python`` action holds, or ``None``.
+    """Return the script a push writes to its own file, or ``None``.
 
-    Pushes split out exactly these string scripts. Pulls attach a file to any
-    ``core.script.run_python`` action without an inline ``script``.
+    Only the string ``script`` of a ``core.script.run_python`` action counts.
     """
-    if not _is_python_action(action):
+    if action.action != PlatformAction.RUN_PYTHON:
         return None
     script = action.args.get("script")
     return script if isinstance(script, str) else None
@@ -369,7 +364,7 @@ def workflow_script_files(spec: WorkflowResourceSpec) -> dict[str, str]:
     ``definition.yml``, so people can read them as plain Python.
     """
     return {
-        workflow_script_relpath(action.ref): script
+        _script_relpath(action): script
         for action in spec.definition.actions
         if (script := _python_script(action)) is not None
     }
@@ -404,16 +399,20 @@ def workflow_spec_with_script_files(
         it means a hand edit, such as a ref renamed without its file.
     """
     actions = []
-    used: set[str] = set()
     for action in spec.definition.actions:
-        relpath = workflow_script_relpath(action.ref)
-        if _is_python_action(action) and relpath in scripts:
-            used.add(relpath)
-            if "script" not in action.args:
-                args = {**action.args, "script": scripts[relpath]}
-                action = action.model_copy(update={"args": args})
+        script = scripts.get(_script_relpath(action))
+        is_python = action.action == PlatformAction.RUN_PYTHON
+        if is_python and script is not None and "script" not in action.args:
+            action = action.model_copy(
+                update={"args": {**action.args, "script": script}}
+            )
         actions.append(action)
-    return _with_actions(spec, actions), sorted(set(scripts) - used)
+    python_paths = {
+        _script_relpath(action)
+        for action in spec.definition.actions
+        if action.action == PlatformAction.RUN_PYTHON
+    }
+    return _with_actions(spec, actions), sorted(scripts.keys() - python_paths)
 
 
 def serialize_workflow_spec(spec: WorkflowResourceSpec) -> str:

@@ -36,6 +36,7 @@ from tracecat.workspace_sync.schemas import (
 from tracecat.workspace_sync.types import PathsByType
 from tracecat.workspace_sync.workflow import (
     WORKFLOW_SCRIPTS_DIR,
+    serialize_workflow_spec,
     workflow_script_files,
     workflow_spec_with_script_files,
 )
@@ -84,6 +85,10 @@ class WorkflowAdapter(DirectoryManifestAdapter):
             return None
         return "/".join(parts[-2:])
 
+    def serialize_primary(self, spec: BaseModel) -> str:
+        """Write ``definition.yml``, without the scripts ``scripts/`` holds."""
+        return serialize_workflow_spec(cast(WorkflowResourceSpec, spec))
+
     def serialize_extra_files(
         self,
         primary_path: str,
@@ -92,10 +97,7 @@ class WorkflowAdapter(DirectoryManifestAdapter):
         """Write each Python script to ``scripts/<action ref>.py``."""
         folder = self.location(primary_path)
         scripts = workflow_script_files(cast(WorkflowResourceSpec, spec))
-        return {
-            f"{folder}/{relpath}": content
-            for relpath, content in sorted(scripts.items())
-        }
+        return {f"{folder}/{relpath}": content for relpath, content in scripts.items()}
 
     def attach_extra_files(
         self,

@@ -112,7 +112,7 @@ from tracecat.registry.versions.schemas import (
 )
 from tracecat.registry.versions.service import RegistryVersionsService
 from tracecat.secrets.service import SecretsService
-from tracecat.sync import PullDiagnostic, PullResult
+from tracecat.sync import PullDiagnostic, PullResult, first_diff_per_resource
 from tracecat.tables.service import TablesService
 from tracecat.variables.service import VariablesService
 from tracecat.workflow.management.management import WorkflowsManagementService
@@ -1585,26 +1585,17 @@ def _references(result: PullResult) -> list[RolloutReference]:
 
 
 def _incoming_changes(result: PullResult) -> list[RolloutChange]:
-    """List each added or modified resource once.
-
-    The pull diff has one entry per changed file, and every file of a resource
-    has the same change type, so the first entry speaks for the resource.
-    """
-    changes: dict[tuple[SyncResourceType, str], RolloutChange] = {}
-    for diff in result.resource_diffs or []:
-        if diff.change_type == "deleted":
-            continue
-        key = (SyncResourceType(diff.resource_type), diff.source_id)
-        changes.setdefault(
-            key,
-            RolloutChange(
-                change=diff.change_type,
-                resource_type=key[0],
-                source_id=diff.source_id,
-                name=diff.title or diff.source_id,
-            ),
+    """List each added or modified resource once."""
+    return [
+        RolloutChange(
+            change=diff.change_type,
+            resource_type=SyncResourceType(diff.resource_type),
+            source_id=diff.source_id,
+            name=diff.title or diff.source_id,
         )
-    return list(changes.values())
+        for diff in first_diff_per_resource(result.resource_diffs or []).values()
+        if diff.change_type != "deleted"
+    ]
 
 
 def _deleted_changes(

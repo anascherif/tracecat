@@ -36,7 +36,10 @@ ENRICH_PATH = "workflows/Triage-alerts/scripts/enrich_ip.py"
 SCORE_PATH = "workflows/Triage-alerts/scripts/score.py"
 
 
-def _workflow() -> WorkflowResourceSpec:
+def _workflow(
+    score_ref: str = "score", score_args: dict[str, object] | None = None
+) -> WorkflowResourceSpec:
+    """Build the test workflow; tests vary only the ``score`` action."""
     return WorkflowResourceSpec(
         id="wf_4f2a",
         alias="triage",
@@ -51,9 +54,9 @@ def _workflow() -> WorkflowResourceSpec:
                     args={"script": ENRICH_SCRIPT, "inputs": {"ip": "10.0.0.1"}},
                 ),
                 ActionStatement(
-                    ref="score",
+                    ref=score_ref,
                     action=PlatformAction.RUN_PYTHON,
-                    args={"script": SCORE_SCRIPT},
+                    args={"script": SCORE_SCRIPT} if score_args is None else score_args,
                     depends_on=["enrich_ip"],
                 ),
                 ActionStatement(
@@ -61,7 +64,7 @@ def _workflow() -> WorkflowResourceSpec:
                     action="core.transform.passthrough",
                     # Only run_python scripts are split out.
                     args={"value": "x", "script": "not python"},
-                    depends_on=["score"],
+                    depends_on=[score_ref],
                 ),
             ],
         ),
@@ -156,18 +159,8 @@ def test_files_outside_the_script_layout_are_ignored() -> None:
 
 def test_renaming_a_ref_without_its_script_file_fails_the_pull() -> None:
     # The leftover file is the only sign; importing would drop the script.
-    workflow = _workflow()
-    renamed = workflow.definition.actions[1].model_copy(update={"ref": "score_alert"})
-    notify = workflow.definition.actions[2].model_copy(
-        update={"depends_on": ["score_alert"]}
-    )
-    definition = workflow.definition.model_copy(
-        update={"actions": [workflow.definition.actions[0], renamed, notify]}
-    )
     files = _serialize(_spec())
-    files[DEFINITION] = serialize_workflow_spec(
-        workflow.model_copy(update={"definition": definition})
-    )
+    files[DEFINITION] = serialize_workflow_spec(_workflow(score_ref="score_alert"))
 
     parsed = parse_workspace_spec_files(files, manifest=WorkspaceManifest())
 
@@ -179,20 +172,7 @@ def test_renaming_a_ref_without_its_script_file_fails_the_pull() -> None:
 def test_python_action_without_a_script_pulls_cleanly() -> None:
     # A draft Python action with no script yet pushes no file, and pulls back
     # exactly as it was pushed.
-    workflow = _workflow()
-    draft = workflow.definition.actions[1].model_copy(update={"args": {}})
-    actions = [workflow.definition.actions[0], draft, workflow.definition.actions[2]]
-    spec = WorkspaceSpec(
-        workflows={
-            "wf_4f2a": workflow.model_copy(
-                update={
-                    "definition": workflow.definition.model_copy(
-                        update={"actions": actions}
-                    )
-                }
-            )
-        }
-    )
+    spec = WorkspaceSpec(workflows={"wf_4f2a": _workflow(score_args={})})
     files = _serialize(spec)
 
     assert SCORE_PATH not in files

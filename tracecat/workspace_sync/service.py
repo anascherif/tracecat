@@ -66,6 +66,7 @@ from tracecat.sync import (
     ResourcePullCount,
     SecretStoreMappingRequirement,
     SyncPreviewResource,
+    first_diff_per_resource,
 )
 from tracecat.workflow.management.definitions import WorkflowDefinitionsService
 from tracecat.workflow.management.management import WorkflowsManagementService
@@ -824,7 +825,7 @@ class WorkspaceSyncService(SyncMappingService):
             files=projection.files,
             base=base,
             # Own each workflow folder, so a removed action's script file is
-            # deleted. Non-workflow dependencies keep the cleanup they had before.
+            # deleted.
             delete_roots=[
                 *_moved_resource_roots(projection, base.tree if base else None),
                 *_resource_folders(projection, [WORKFLOW_RESOURCE_ADAPTER]),
@@ -967,10 +968,7 @@ class WorkspaceSyncService(SyncMappingService):
                 library_skill_installs=prepared.library_skill_installs,
             )
             return PreparedPullPreview(snapshot=prepared.snapshot, preview=preview)
-        # The diff has one entry per file; count each resource once.
-        changed_resources = {
-            (diff.resource_type, diff.source_id) for diff in resource_diffs
-        }
+        changed_count = len(first_diff_per_resource(resource_diffs))
         preview = PullResult(
             success=True,
             commit_sha=snapshot.commit_sha,
@@ -978,8 +976,7 @@ class WorkspaceSyncService(SyncMappingService):
             workflows_imported=0,
             diagnostics=[],
             message=(
-                f"Dry run completed - {len(changed_resources)} resource change(s) "
-                "detected"
+                f"Dry run completed - {changed_count} resource change(s) detected"
             ),
             resource_counts=resource_counts,
             resource_diffs=resource_diffs,
@@ -2082,11 +2079,8 @@ class WorkspaceSyncService(SyncMappingService):
         )
         index = ResourcePathIndex(target_paths)
         diffs: list[PullResourceDiff] = []
-        # Local files of incoming resources are compared too: a script file
-        # deleted in Git leaves ``definition.yml`` unchanged, yet the pull
-        # removes that script. A file only counts as added when its whole
-        # resource is new; any other changed file modifies its resource, since
-        # pulls never delete resources.
+        # Compare local files too: a script file deleted in Git leaves
+        # ``definition.yml`` unchanged, yet the pull removes that script.
         for path in sorted(target_files.keys() | current_files.keys()):
             owner = index.owner(path)
             # Skips the manifest and local resources absent from Git: their

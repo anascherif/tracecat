@@ -37,7 +37,6 @@ from tracecat.workspace_sync.schemas import (
     WorkspaceSpec,
     normalize_workflow_source_id,
 )
-from tracecat.workspace_sync.serialization import serialize_yaml_model
 from tracecat.workspace_sync.types import (
     ParsedWorkspaceFiles,
     PathsByType,
@@ -47,7 +46,6 @@ from tracecat.workspace_sync.types import (
 from tracecat.workspace_sync.workflow import (
     is_current_workflow_spec,
     parse_workflow_spec,
-    serialize_workflow_spec,
 )
 
 
@@ -280,16 +278,10 @@ def serialize_workspace_spec_files(
     """
     planned = plan_resource_paths(spec, fixed=paths)
     files = {manifest_filename: manifest_serializer(manifest)}
-    for source_id, workflow_spec in sorted(spec.workflows.items()):
-        primary_path = WORKFLOW_RESOURCE_ADAPTER.path_in(planned, source_id)
-        files[primary_path] = serialize_workflow_spec(workflow_spec)
-        files.update(
-            WORKFLOW_RESOURCE_ADAPTER.serialize_extra_files(primary_path, workflow_spec)
-        )
-    for adapter in NON_WORKFLOW_RESOURCE_ADAPTERS:
+    for adapter in WORKSPACE_RESOURCE_ADAPTERS:
         for source_id, resource_spec in sorted(adapter.specs(spec).items()):
             primary_path = adapter.path_in(planned, source_id)
-            files[primary_path] = serialize_yaml_model(resource_spec)
+            files[primary_path] = adapter.serialize_primary(resource_spec)
             files.update(adapter.serialize_extra_files(primary_path, resource_spec))
     return dict(sorted(files.items()))
 

@@ -9,6 +9,7 @@ the thin workflow adapter shim:
 - workspace-sync spec -> workflow-store remote definition conversion
 - child-workflow local-id rewriting for imports
 - current and legacy workflow YAML parsing/serialization
+- splitting Python scripts out into ``scripts/<action ref>.py`` files
 
 The actual adapter class lives in ``tracecat.workspace_sync.adapters.workflow``.
 """
@@ -324,9 +325,80 @@ def workflow_spec_from_legacy(
     )
 
 
+WORKFLOW_SCRIPTS_DIR = "scripts"
+"""Folder inside a workflow folder that holds its Python scripts."""
+
+
+def workflow_script_relpath(ref: str) -> str:
+    """Return where an action's Python script lives inside its workflow folder.
+
+    Action refs are unique within a workflow and match ``[a-z0-9_]+``, so they
+    are safe, readable file names: ``enrich_ip`` -> ``scripts/enrich_ip.py``.
+    """
+    return f"{WORKFLOW_SCRIPTS_DIR}/{ref}.py"
+
+
+def _inline_script(action: str, args: Mapping[str, Any]) -> str | None:
+    """Return the script a ``core.script.run_python`` action holds, or ``None``."""
+    if action != PlatformAction.RUN_PYTHON:
+        return None
+    script = args.get("script")
+    return script if isinstance(script, str) else None
+
+
+def workflow_script_files(spec: WorkflowResourceSpec) -> dict[str, str]:
+    """Return each Python script by its path inside the workflow folder.
+
+    These files hold the scripts :func:`serialize_workflow_spec` leaves out of
+    ``definition.yml``, so people can read them as plain Python.
+    """
+    return {
+        workflow_script_relpath(action.ref): script
+        for action in spec.definition.actions
+        if (script := _inline_script(action.action, action.args)) is not None
+    }
+
+
+def workflow_spec_with_script_files(
+    spec: WorkflowResourceSpec, scripts: Mapping[str, str]
+) -> WorkflowResourceSpec:
+    """Put each script file back into the action it was split out of.
+
+    ``scripts`` maps paths inside the workflow folder, such as
+    ``scripts/enrich_ip.py``, to file contents. An action that still has an
+    inline ``script``, as files written before scripts were split out do,
+    keeps it.
+    """
+    actions = []
+    changed = False
+    for action in spec.definition.actions:
+        script = scripts.get(workflow_script_relpath(action.ref))
+        if (
+            action.action != PlatformAction.RUN_PYTHON
+            or script is None
+            or "script" in action.args
+        ):
+            actions.append(action)
+            continue
+        args = {**action.args, "script": script}
+        actions.append(action.model_copy(update={"args": args}))
+        changed = True
+    if not changed:
+        return spec
+    definition = spec.definition.model_copy(update={"actions": actions})
+    return spec.model_copy(update={"definition": definition})
+
+
 def serialize_workflow_spec(spec: WorkflowResourceSpec) -> str:
-    """Serialize a workflow spec to YAML, omitting null fields."""
+    """Serialize a workflow spec to YAML, omitting null fields.
+
+    Python scripts are left out: :func:`workflow_script_files` writes each one
+    to its own file next to ``definition.yml``.
+    """
     data = spec.model_dump(mode="json", exclude_none=True)
+    for action in data["definition"]["actions"]:
+        if _inline_script(action["action"], action["args"]) is not None:
+            del action["args"]["script"]
     return yaml.safe_dump(data, sort_keys=False, allow_unicode=True)
 
 

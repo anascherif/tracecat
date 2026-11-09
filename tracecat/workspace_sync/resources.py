@@ -64,8 +64,9 @@ def parse_workspace_spec_files(
     (``workflows/wf_abc/definition.yml``) parse the same way. A file without
     an ``id`` falls back to its folder or file name, as older files did.
 
-    Primary files are parsed first. Companion files, such as skill files, are
-    then attached to the resource whose folder they sit in.
+    Primary files are parsed first. Companion files, such as skill files and
+    workflow Python scripts, are then attached to the resource whose folder
+    they sit in.
     """
     diagnostics: list[PullDiagnostic] = []
     roots = manifest.resources
@@ -93,6 +94,10 @@ def parse_workspace_spec_files(
                     paths=paths,
                     diagnostics=diagnostics,
                 )
+            continue
+
+        if relpath := WORKFLOW_RESOURCE_ADAPTER.companion_relpath(path, roots):
+            companion_files.append((WORKFLOW_RESOURCE_ADAPTER, path, relpath, content))
             continue
 
         for adapter in NON_WORKFLOW_RESOURCE_ADAPTERS:
@@ -128,7 +133,7 @@ def parse_workspace_spec_files(
         if owner is not None and owner.adapter is adapter:
             extra_files[adapter.resource_type][(owner.source_id, relpath)] = content
 
-    for adapter in NON_WORKFLOW_RESOURCE_ADAPTERS:
+    for adapter in WORKSPACE_RESOURCE_ADAPTERS:
         specs_by_attr[adapter.spec_attr] = adapter.attach_extra_files(
             specs_by_attr[adapter.spec_attr],
             extra_files.get(adapter.resource_type, {}),
@@ -269,16 +274,18 @@ def serialize_workspace_spec_files(
 ) -> dict[str, str]:
     """Serialize a workspace spec into its full set of repository files.
 
-    Writes the manifest, each workflow definition, and every non-workflow
-    resource's primary file plus companion files, returning a path-sorted map of
+    Writes the manifest, then every resource's primary file plus companion
+    files, such as workflow Python scripts, returning a path-sorted map of
     repository path to file content. Resources in ``paths`` are written there;
     the rest get readable paths from :func:`plan_resource_paths`.
     """
     planned = plan_resource_paths(spec, fixed=paths)
     files = {manifest_filename: manifest_serializer(manifest)}
     for source_id, workflow_spec in sorted(spec.workflows.items()):
-        files[WORKFLOW_RESOURCE_ADAPTER.path_in(planned, source_id)] = (
-            serialize_workflow_spec(workflow_spec)
+        primary_path = WORKFLOW_RESOURCE_ADAPTER.path_in(planned, source_id)
+        files[primary_path] = serialize_workflow_spec(workflow_spec)
+        files.update(
+            WORKFLOW_RESOURCE_ADAPTER.serialize_extra_files(primary_path, workflow_spec)
         )
     for adapter in NON_WORKFLOW_RESOURCE_ADAPTERS:
         for source_id, resource_spec in sorted(adapter.specs(spec).items()):

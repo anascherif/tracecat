@@ -50,6 +50,7 @@ from tracecat.workspace_sync.adapters import (
 )
 from tracecat.workspace_sync.enums import SyncResourceType, VcsProvider
 from tracecat.workspace_sync.exceptions import WorkflowExportValidationError
+from tracecat.workspace_sync.layout import plan_resource_paths
 from tracecat.workspace_sync.schemas import (
     MANIFEST_FILENAME,
     AgentPresetResourceSpec,
@@ -544,6 +545,7 @@ async def test_preview_export_counts_resources_without_mutating_mappings(
             manifest=WorkspaceManifest(),
             spec=spec,
             files={"b.json": "{}", "a.json": "{}"},
+            paths=plan_resource_paths(spec),
         )
     )
 
@@ -859,6 +861,7 @@ async def test_workflow_export_allows_projected_dependencies_with_publish_scope(
             manifest=projection_manifest,
             spec=projection_spec,
         ),
+        paths=plan_resource_paths(projection_spec),
     )
     service._workspace_git_url = AsyncMock(
         return_value=GitUrl(host="github.com", org="tracecat", repo="sync")
@@ -3761,3 +3764,34 @@ async def test_publish_reads_only_primary_files_of_pushed_types(
     # Types the push does not write, and companion files, are not read.
     assert not resource_filter("tables/iocs/table.yml")
     assert not resource_filter("workflows/Other/notes.md")
+
+
+@pytest.mark.anyio
+async def test_publish_owns_the_workflow_folder(sample_dsl: DSLInput) -> None:
+    service, transport, workflow = _publish_service(sample_dsl)
+    transport.write_files.return_value = CommitInfo(
+        status=PushStatus.COMMITTED,
+        sha="a" * 40,
+        ref="main",
+        base_ref="main",
+        pr_url=None,
+        pr_number=None,
+        pr_reused=False,
+        message="Committed workspace sync changes.",
+    )
+
+    with patch(
+        "tracecat.workspace_sync.service.vcs_transport_for_provider",
+        return_value=transport,
+    ):
+        await service.export_workflow(
+            workflow=workflow,
+            dsl=sample_dsl,
+            params=WorkspaceSyncExportRequest(
+                message="Publish", branch="main", create_pr=False
+            ),
+        )
+
+    # So the push deletes script files of actions the workflow no longer has.
+    delete_roots = transport.write_files.await_args.kwargs["delete_missing_paths_under"]
+    assert "workflows/Sync-me" in delete_roots

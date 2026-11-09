@@ -83,6 +83,10 @@ Tracecat names each resource's folder or file after its current name: workflows 
 
 When two resources of one type share a name, the one that already holds the path keeps it, and Tracecat appends the `id` to the other: `workflows/Triage-alerts-wf_4f2a.../definition.yml`. If neither has been pushed yet, the resource with the lower `id` gets the plain name. A resource keeps its path, suffix included, until you rename it.
 
+Tracecat writes the script of each `core.script.run_python` action to its own file in the workflow's `scripts/` folder, named after the action's ref: `workflows/Triage-alerts/scripts/enrich_ip.py`. The action in `definition.yml` keeps its other arguments and has no `script` key. Edit the `.py` file to change the script; a pull reads it back into the action. If you rename an action's `ref` in `definition.yml`, rename its script file too, or the pull fails because the action has no script. Files in `scripts/` that match no action are ignored, and the next push deletes them.
+
+Pulls still read scripts written inline in `definition.yml` by earlier versions, and an inline script wins over a file for the same action. Instances on earlier versions do not read script files, so upgrade every Tracecat instance that pulls from a repository before you push to it.
+
 Keep each `id` unique: a pull rejects two files with the same `id`, so duplicate a resource in Tracecat rather than by copying its folder. If two branches rename the same resource and both merge, the repository holds two copies with one `id`; push that resource from Tracecat to remove the extra copy.
 
 Repositories pushed by earlier versions name each resource's path by `id`, such as `workflows/wf_4f2a.../definition.yml` or `case_tags/<id>.yml`. Pulls still read them, and the next push moves each resource it writes to its readable path and deletes the old one. Instances on earlier versions reject resources at readable paths, so upgrade every Tracecat instance that pulls from a repository before you push to it.

@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 import uuid
 from collections import Counter, deque
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from difflib import unified_diff
 from typing import Any, Self, cast
@@ -823,7 +823,10 @@ class WorkspaceSyncService(SyncMappingService):
             params=params,
             files=projection.files,
             base=base,
-            delete_roots=_moved_resource_roots(projection, base.tree if base else None),
+            delete_roots=[
+                *_moved_resource_roots(projection, base.tree if base else None),
+                *_resource_folders(projection, [WORKFLOW_RESOURCE_ADAPTER]),
+            ],
         )
         workflow.git_sync_branch = commit.ref
         self.session.add(workflow)
@@ -1539,13 +1542,7 @@ class WorkspaceSyncService(SyncMappingService):
             if cleaned := root.strip("/"):
                 roots.append(cleaned)
 
-        for adapter in NON_WORKFLOW_RESOURCE_ADAPTERS:
-            if not adapter.owns_directory:
-                continue
-            for source_id in adapter.specs(projection.spec):
-                roots.append(
-                    adapter.location(adapter.path_in(projection.paths, source_id))
-                )
+        roots.extend(_resource_folders(projection, WORKSPACE_RESOURCE_ADAPTERS))
         roots.extend(_moved_resource_roots(projection, base))
         self._enforce_required_scopes(
             sorted(_export_read_scopes_for_projection(projection, roots))
@@ -3320,6 +3317,22 @@ def _moved_resource_roots(
     if base is None:
         return []
     return partial_push_delete_roots(projection.paths, locate_resources(base.files))
+
+
+def _resource_folders(
+    projection: WorkspaceProjection, adapters: Iterable[ResourceAdapter]
+) -> list[str]:
+    """Return the folder of each written resource whose type owns a folder.
+
+    The push owns these folders, so it deletes the files it no longer writes
+    there, such as the script of a removed workflow action.
+    """
+    return [
+        adapter.location(adapter.path_in(projection.paths, source_id))
+        for adapter in adapters
+        if adapter.owns_directory
+        for source_id in adapter.specs(projection.spec)
+    ]
 
 
 def _no_resource_files(path: str) -> bool:

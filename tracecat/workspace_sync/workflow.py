@@ -339,12 +339,16 @@ def workflow_script_relpath(ref: str) -> str:
     return f"{WORKFLOW_SCRIPTS_DIR}/{ref}.py"
 
 
+def _is_python_action(action: ActionStatement) -> bool:
+    return action.action == PlatformAction.RUN_PYTHON
+
+
 def _python_script(action: ActionStatement) -> str | None:
     """Return the script a ``core.script.run_python`` action holds, or ``None``.
 
     This is the one rule for which scripts live in their own files.
     """
-    if action.action != PlatformAction.RUN_PYTHON:
+    if not _is_python_action(action):
         return None
     script = action.args.get("script")
     return script if isinstance(script, str) else None
@@ -370,7 +374,7 @@ def workflow_script_files(spec: WorkflowResourceSpec) -> dict[str, str]:
     }
 
 
-def workflow_spec_without_scripts(spec: WorkflowResourceSpec) -> WorkflowResourceSpec:
+def _workflow_spec_without_scripts(spec: WorkflowResourceSpec) -> WorkflowResourceSpec:
     """Drop every script :func:`workflow_script_files` writes to its own file."""
     actions = [
         action.model_copy(
@@ -385,40 +389,30 @@ def workflow_spec_without_scripts(spec: WorkflowResourceSpec) -> WorkflowResourc
 
 def workflow_spec_with_script_files(
     spec: WorkflowResourceSpec, scripts: Mapping[str, str]
-) -> WorkflowResourceSpec:
+) -> tuple[WorkflowResourceSpec, list[str]]:
     """Put each script file back into the action it was split out of.
 
     ``scripts`` maps paths inside the workflow folder, such as
     ``scripts/enrich_ip.py``, to file contents. An action that still has an
     inline ``script``, as files written before scripts were split out do,
     keeps it.
+
+    Returns:
+        The spec, and the script files that belong to no
+        ``core.script.run_python`` action. Pushes never leave such a file, so
+        it means a hand edit, such as a ref renamed without its file.
     """
     actions = []
+    used: set[str] = set()
     for action in spec.definition.actions:
-        script = scripts.get(workflow_script_relpath(action.ref))
-        if (
-            action.action == PlatformAction.RUN_PYTHON
-            and script is not None
-            and "script" not in action.args
-        ):
-            action = action.model_copy(
-                update={"args": {**action.args, "script": script}}
-            )
+        relpath = workflow_script_relpath(action.ref)
+        if _is_python_action(action) and relpath in scripts:
+            used.add(relpath)
+            if "script" not in action.args:
+                args = {**action.args, "script": scripts[relpath]}
+                action = action.model_copy(update={"args": args})
         actions.append(action)
-    return _with_actions(spec, actions)
-
-
-def refs_missing_scripts(spec: WorkflowResourceSpec) -> list[str]:
-    """Return the refs of ``core.script.run_python`` actions with no script.
-
-    After a pull attaches script files, such an action's file is missing,
-    e.g. because its ``ref`` was renamed in ``definition.yml`` but not its file.
-    """
-    return [
-        action.ref
-        for action in spec.definition.actions
-        if action.action == PlatformAction.RUN_PYTHON and "script" not in action.args
-    ]
+    return _with_actions(spec, actions), sorted(set(scripts) - used)
 
 
 def serialize_workflow_spec(spec: WorkflowResourceSpec) -> str:
@@ -427,7 +421,7 @@ def serialize_workflow_spec(spec: WorkflowResourceSpec) -> str:
     Python scripts are left out: :func:`workflow_script_files` writes each one
     to its own file next to ``definition.yml``.
     """
-    data = workflow_spec_without_scripts(spec).model_dump(
+    data = _workflow_spec_without_scripts(spec).model_dump(
         mode="json", exclude_none=True
     )
     return yaml.safe_dump(data, sort_keys=False, allow_unicode=True)

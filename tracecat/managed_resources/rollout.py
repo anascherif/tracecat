@@ -1587,9 +1587,9 @@ def _references(result: PullResult) -> list[RolloutReference]:
 def _incoming_changes(result: PullResult) -> list[RolloutChange]:
     """List each added or modified resource once.
 
-    The pull diff has one entry per file, and a workflow with Python scripts
-    or a skill has several files. A resource counts as added only when every
-    one of its files is new.
+    The pull diff has one entry per changed file, and a workflow with Python
+    scripts or a skill has several files. A resource counts as added only when
+    every one of its changed files is new, as in the pull preview.
     """
     changes: dict[tuple[SyncResourceType, str], RolloutChange] = {}
     for diff in result.resource_diffs or []:

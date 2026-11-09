@@ -145,30 +145,58 @@ def test_inline_script_from_older_repositories_still_parses() -> None:
     assert _parse(files) == _spec()
 
 
-def test_files_that_are_not_action_scripts_are_ignored() -> None:
+def test_files_outside_the_script_layout_are_ignored() -> None:
     files = _serialize(_spec())
-    files["workflows/Triage-alerts/scripts/removed_action.py"] = "def main(): ..."
     files["workflows/Triage-alerts/scripts/README.md"] = "# notes"
     files["workflows/Triage-alerts/scripts/nested/helper.py"] = "x = 1"
+    files["workflows/Triage-alerts/notes.py"] = "x = 1"
 
     assert _parse(files) == _spec()
 
 
-def test_missing_script_file_fails_the_pull() -> None:
-    # Import does not check action args, so without this diagnostic the pull
-    # would import an action that cannot run.
+def test_renaming_a_ref_without_its_script_file_fails_the_pull() -> None:
+    # The leftover file is the only sign; importing would drop the script.
+    workflow = _workflow()
+    renamed = workflow.definition.actions[1].model_copy(update={"ref": "score_alert"})
+    notify = workflow.definition.actions[2].model_copy(
+        update={"depends_on": ["score_alert"]}
+    )
+    definition = workflow.definition.model_copy(
+        update={"actions": [workflow.definition.actions[0], renamed, notify]}
+    )
     files = _serialize(_spec())
-    del files[SCORE_PATH]
+    files[DEFINITION] = serialize_workflow_spec(
+        workflow.model_copy(update={"definition": definition})
+    )
 
     parsed = parse_workspace_spec_files(files, manifest=WorkspaceManifest())
 
     assert [(d.workflow_path, d.error_type) for d in parsed.diagnostics] == [
         (SCORE_PATH, "validation")
     ]
-    assert parsed.diagnostics[0].details == {
-        "action_ref": "score",
-        "expected_path": SCORE_PATH,
-    }
+
+
+def test_python_action_without_a_script_pulls_cleanly() -> None:
+    # A draft Python action with no script yet pushes no file, and pulls back
+    # exactly as it was pushed.
+    workflow = _workflow()
+    draft = workflow.definition.actions[1].model_copy(update={"args": {}})
+    actions = [workflow.definition.actions[0], draft, workflow.definition.actions[2]]
+    spec = WorkspaceSpec(
+        workflows={
+            "wf_4f2a": workflow.model_copy(
+                update={
+                    "definition": workflow.definition.model_copy(
+                        update={"actions": actions}
+                    )
+                }
+            )
+        }
+    )
+    files = _serialize(spec)
+
+    assert SCORE_PATH not in files
+    assert _parse(files) == spec
 
 
 def test_package_selection_includes_script_files() -> None:

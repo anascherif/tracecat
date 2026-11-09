@@ -36,9 +36,7 @@ from tracecat.workspace_sync.schemas import (
 from tracecat.workspace_sync.types import PathsByType
 from tracecat.workspace_sync.workflow import (
     WORKFLOW_SCRIPTS_DIR,
-    refs_missing_scripts,
     workflow_script_files,
-    workflow_script_relpath,
     workflow_spec_with_script_files,
 )
 
@@ -109,34 +107,33 @@ class WorkflowAdapter(DirectoryManifestAdapter):
     ) -> dict[str, BaseModel]:
         """Put each script file back into the action it belongs to.
 
-        A script file whose action is gone is ignored. A
-        ``core.script.run_python`` action left with no script gets a
-        diagnostic naming the file the pull expected, so the pull fails
-        instead of importing a workflow that cannot run.
+        A script file that matches no ``core.script.run_python`` action gets a
+        diagnostic, so the pull fails. That is what renaming an action's ref
+        without its file leaves behind, and importing would drop the script.
         """
         scripts_by_source: dict[str, dict[str, str]] = defaultdict(dict)
         for (source_id, relpath), content in extra_files.items():
             scripts_by_source[source_id][relpath] = content
         updated: dict[str, BaseModel] = {}
         for source_id, base_spec in specs.items():
-            spec = workflow_spec_with_script_files(
+            spec, unused = workflow_spec_with_script_files(
                 cast(WorkflowResourceSpec, base_spec),
                 scripts_by_source.get(source_id, {}),
             )
             folder = self.location(self.path_in(paths, source_id))
-            for ref in refs_missing_scripts(spec):
-                expected = f"{folder}/{workflow_script_relpath(ref)}"
+            for relpath in unused:
+                path = f"{folder}/{relpath}"
                 diagnostics.append(
                     PullDiagnostic(
-                        workflow_path=expected,
+                        workflow_path=path,
                         workflow_title=spec.definition.title,
                         error_type="validation",
                         message=(
-                            f"Action {ref!r} runs a Python script, but {expected} "
-                            "is missing. If you renamed the action's ref, rename "
-                            "its script file to match."
+                            f"{path} matches no Python script action in this "
+                            "workflow. If you renamed an action's ref, rename its "
+                            "script file to match. Otherwise, delete the file."
                         ),
-                        details={"action_ref": ref, "expected_path": expected},
+                        details={"path": path},
                     )
                 )
             updated[source_id] = spec

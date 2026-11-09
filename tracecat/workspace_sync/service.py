@@ -967,6 +967,10 @@ class WorkspaceSyncService(SyncMappingService):
                 library_skill_installs=prepared.library_skill_installs,
             )
             return PreparedPullPreview(snapshot=prepared.snapshot, preview=preview)
+        # The diff has one entry per file; count each resource once.
+        changed_resources = {
+            (diff.resource_type, diff.source_id) for diff in resource_diffs
+        }
         preview = PullResult(
             success=True,
             commit_sha=snapshot.commit_sha,
@@ -974,7 +978,8 @@ class WorkspaceSyncService(SyncMappingService):
             workflows_imported=0,
             diagnostics=[],
             message=(
-                f"Dry run completed - {len(resource_diffs)} resource change(s) detected"
+                f"Dry run completed - {len(changed_resources)} resource change(s) "
+                "detected"
             ),
             resource_counts=resource_counts,
             resource_diffs=resource_diffs,
